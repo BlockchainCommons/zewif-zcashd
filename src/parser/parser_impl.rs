@@ -232,15 +232,29 @@ impl<'a> Parser<'a> {
     }
 
     pub fn next(&mut self, n: usize) -> Result<&'a [u8]> {
-        if self.offset + n > self.buffer.len() {
+        // Use checked arithmetic so a peer-controlled length prefix decoded as
+        // a near-`usize::MAX` value can't wrap the bounds check. The fuzz
+        // harness found this with the input `ff ff ff ff ff ff ff ff ff 04`
+        // (CompactSize 0xff prefix + 8-byte u64 length = usize::MAX).
+        let end = match self.offset.checked_add(n) {
+            Some(end) => end,
+            None => {
+                return Err(Error::BufferUnderflow {
+                    offset: self.offset,
+                    needed: n,
+                    remaining: self.remaining(),
+                });
+            }
+        };
+        if end > self.buffer.len() {
             return Err(Error::BufferUnderflow {
                 offset: self.offset,
                 needed: n,
                 remaining: self.remaining(),
             });
         }
-        let bytes = &self.buffer[self.offset..self.offset + n];
-        self.offset += n;
+        let bytes = &self.buffer[self.offset..end];
+        self.offset = end;
         if self.trace {
             println!(
                 "\t🟢 next({}): {:?} remaining: {} peek: {:?}",
